@@ -1,0 +1,131 @@
+================================================================================
+ESPECIFICACIONES GENERALES DEL SISTEMA: POSTGRES-ARCHITECT AGENT
+================================================================================
+
+1. DESCRIPCIÓN Y PROPÓSITO DEL PROYECTO
+--------------------------------------------------------------------------------
+Postgres-Architect Agent es un asistente inteligente basado en agentes de IA
+diseñado para comprender la estructura interna de una base de datos PostgreSQL
+y generar código SQL avanzado (consultas complejas, funciones en PL/pgSQL,
+procedimientos y triggers) a partir de requerimientos en lenguaje natural.
+
+Objetivos principales:
+- Utilidad práctica: Facilitar el desarrollo y mantenimiento de bases de datos
+  de forma rápida, liviana y 100% local.
+- Portafolio y Certificación: Demostrar dominio práctico en arquitecturas de
+  agentes autónomos, uso de herramientas (Tool Calling) e introspección de
+  metadatos utilizando LlamaIndex, alineado con los estándares del curso de
+  Agentes de Hugging Face.
+
+2. ALCANCE FUNCIONAL 
+--------------------------------------------------------------------------------
+- Ingestión flexible del contexto de la base de datos mediante dos vías:
+  1. Conexión directa (URI de PostgreSQL en modo lectura/sandbox).
+  2. Archivo de esquema estático (volcado DDL `pg_dump --schema-only` en `.sql`).
+- Introspección profunda de metadatos de PostgreSQL:
+  - Tablas, columnas, tipos de datos, restricciones, llaves primarias y foráneas.
+  - Funciones y procedimientos existentes (`pg_proc`) para reutilizar lógica y
+    mantener consistencia en las convenciones de nombres.
+  - Triggers activos (`pg_trigger`) para evitar conflictos o duplicidad de eventos.
+- Generación de código SQL adaptado al esquema real:
+  - Consultas analíticas y transaccionales (`SELECT`, CTEs, Window Functions).
+  - Funciones almacenadas en `PL/pgSQL`.
+  - Disparadores (`CREATE TRIGGER` + función asociada).
+- Validación de sintaxis en entorno seguro (Sandbox):
+  - Cuando existe conexión activa a PostgreSQL, el agente prueba el código
+    generado dentro de una transacción aislada (`BEGIN` ... `ROLLBACK`) para
+    verificar que compila y que los tipos/columnas coinciden sin alterar datos.
+- Explicación técnica clara del código generado y advertencias sobre posibles
+  impactos en rendimiento o bloqueos.
+
+3. EXCLUSIONES Y LÍMITES 
+--------------------------------------------------------------------------------
+- NO ejecuta cambios persistentes ni destructivos (`DROP`, `TRUNCATE`, `ALTER`,
+  `CREATE` definitivo, `INSERT/UPDATE/DELETE` reales) sobre la base de datos.
+  El agente entrega el código validado para que el desarrollador lo aplique.
+- NO es una herramienta de Business Intelligence (BI) ni de visualización de
+  datos; no ejecuta consultas para devolver reportes masivos de filas.
+- NO gestiona migraciones automáticas de esquemas ni administra usuarios/roles.
+- NO depende de APIs externas ni servicios pagos en la nube; toda la inferencia
+  se ejecuta de manera local mediante Ollama.
+- NO está diseñado para editar bases de datos NoSQL u otros motores distintos
+  a PostgreSQL.
+
+4. STACK TECNOLÓGICO
+--------------------------------------------------------------------------------
+- Lenguaje de programación: Python 3.11 o superior.
+- Gestión de dependencias y entorno: `uv` (ultrarrápido y liviano en Debian).
+- Framework de Agentes: LlamaIndex (`llama-index-core`, `llama-index-llms-ollama`).
+- Motor de Inferencia Local: Ollama.
+  - Modelos recomendados (con soporte nativo de Function/Tool Calling):
+    * `qwen2.5-coder:3b` (equilibrio ideal entre precisión SQL y bajo consumo).
+    * `llama3.1:8b` o `qwen2.5-coder:14b` (si se dispone de mayor VRAM/RAM).
+- Driver de Base de Datos: `psycopg` (v3) en modo asíncrono/síncrono.
+- Interfaz de Usuario:
+  - Principal: CLI interactiva en terminal construida con `Typer` y `Rich`
+    (resaltado de sintaxis SQL y paneles limpios).
+  - Secundaria (Opcional para demo): Interfaz web mínima en `Gradio`.
+
+5. ARQUITECTURA DEL AGENTE (LLAMAINDEX)
+--------------------------------------------------------------------------------
+El núcleo del sistema utiliza el patrón `FunctionAgent` / `AgentWorkflow` de
+LlamaIndex, dotado de un conjunto acotado y seguro de herramientas (Tools):
+
+1. `list_database_objects()`:
+   Lista las tablas, vistas, funciones y triggers disponibles en el esquema
+   activo (generalmente `public`) para orientar al agente sin saturar el
+   contexto inicial.
+2. `inspect_table_details(table_names: list[str])`:
+   Obtiene columnas, tipos de datos exactos, valores por defecto, índices y
+   relaciones de llave foránea únicamente de las tablas relevantes para la
+   petición del usuario.
+3. `inspect_routines_and_triggers()`:
+   Consulta el código fuente de funciones y triggers existentes para respetar
+   el estilo y evitar colisiones.
+4. `validate_sql_in_sandbox(sql_statement: str)`:
+   Ejecuta la sentencia o bloque DDL dentro de una transacción con `ROLLBACK`
+   forzado. Si PostgreSQL devuelve un error de sintaxis o de tipo, el agente
+   recibe el mensaje de error y autocorrige el SQL antes de responder.
+
+6. ENTORNO DE EJECUCIÓN (LINUX DEBIAN) Y PORTAFOLIO
+--------------------------------------------------------------------------------
+- Ejecución local en Debian:
+  - El programa corre de forma nativa mediante un entorno virtual gestionado
+    por `uv`, comunicándose por HTTP local (`localhost:11434`) con el demonio
+    de Ollama. No requiere contenedores para su uso diario, manteniendo el
+    consumo de recursos al mínimo.
+- Soporte Docker para Portafolio (GitHub):
+  - Se incluirá un archivo `docker-compose.yml` opcional en el repositorio
+    únicamente para levantar una instancia de PostgreSQL de ejemplo precargada
+    con un esquema de prueba (`init.sql`). Esto permite que cualquier evaluador
+    o reclutador pruebe el agente en segundos sin configurar una base propia.
+
+7. ESTRUCTURA PROPUESTA DEL REPOSITORIO
+--------------------------------------------------------------------------------
+postgres-architect-agent/
+├── base_esp.txt             # Especificaciones generales del proyecto
+├── pyproject.toml           # Dependencias gestionadas con uv
+├── .env.example             # Variables de entorno (OLLAMA_MODEL, DATABASE_URL)
+├── docker-compose.yml       # PostgreSQL de demostración para pruebas rápidas
+├── examples/
+│   └── demo_schema.sql      # Esquema SQL de ejemplo (e-commerce / inventario)
+├── src/
+│   └── pg_architect/
+│       ├── __init__.py
+│       ├── main.py          # Punto de entrada CLI (Typer + Rich)
+│       ├── agent.py         # Configuración del FunctionAgent de LlamaIndex
+│       ├── db_inspector.py  # Lógica de conexión, parsing .sql y sandbox
+│       └── prompts.py       # System prompt especializado en PostgreSQL
+└── README.md                # Documentación de arquitectura, uso y capturas
+
+8. FASES DE IMPLEMENTACIÓN SUGERIDAS
+--------------------------------------------------------------------------------
+- Fase 1: Configuración del entorno con `uv`, prueba de conexión con Ollama y
+  creación del módulo `db_inspector.py` (soporte para URI y archivo `.sql`).
+- Fase 2: Implementación de las herramientas y del `FunctionAgent` en
+  LlamaIndex con bucle de autocorrección mediante validación sandbox.
+- Fase 3: Desarrollo de la interfaz CLI con `Typer` + `Rich` para visualizar el
+  SQL generado con formato limpio y opción de exportar a archivo `.sql`.
+- Fase 4: Creación del esquema de demostración, `docker-compose.yml` y
+  documentación completa en `README.md` para publicación en GitHub.
+================================================================================
