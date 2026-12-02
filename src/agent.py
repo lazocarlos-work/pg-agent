@@ -1,14 +1,6 @@
 import os
 import re
-from llama_index.core.llms import ChatMessage, LLM, MessageRole
-from llama_index.core.workflow import (
-    Context,
-    Event,
-    StartEvent,
-    StopEvent,
-    Workflow,
-    step,
-)
+from llama_index.core.llms import LLM
 from llama_index.llms.ollama import Ollama
 from llama_index.llms.openai_like import OpenAILike
 
@@ -54,3 +46,66 @@ def _build_llm(
         max_tokens=1024,
         timeout=120.0,
     )
+
+
+def _extract_sql(response: str) -> str:
+    match = re.fullmatch(r"\s*```(?:sql)?\s*(.*?)\s*```\s*", response, re.DOTALL | re.IGNORECASE)
+    sql = match.group(1) if match else response
+    sql = sql.strip()
+    if not sql:
+        raise RuntimeError("El modelo devolvió una respuesta vacía.")
+    return sql
+
+
+def generate_sql(
+    user_prompt: str,
+    db_url: str | None = None,
+    schema_file: str | None = None,
+    model_name: str | None = None,
+) -> str:
+    """Generate SQL using the selected schema and validate it when a DB is configured."""
+    original_request = user_prompt.strip()
+    if not original_request:
+        raise ValueError("El requerimiento no puede estar vacío.")
+
+    inspector = PostgresInspector(db_url=db_url, schema_file=schema_file)
+    schema = inspector.get_tables_schema()
+    routines = inspector.get_existing_routines()
+    indexes = inspector.get_existing_indexes()
+    llm = _build_llm(model_name=model_name)
+
+    prompt = f"""Eres un asistente experto en PostgreSQL. Genera SQL/PLpgSQL que responda
+al requerimiento. Usa exclusivamente objetos presentes en el esquema; no inventes
+tablas ni columnas. No ejecutes ni describas cambios: devuelve solamente el código
+SQL, sin bloques Markdown ni explicaciones.
+
+ESQUEMA:
+{schema}
+
+FUNCIONES Y TRIGGERS EXISTENTES:
+{routines}
+
+ÍNDICES EXISTENTES:
+{indexes}
+
+REQUERIMIENTO:
+{original_request}
+"""
+
+    for attempt in range(2):
+        sql = _extract_sql(str(llm.complete(prompt).text))
+        validation = inspector.validate_sql_sandbox(sql)
+        if not inspector.db_url or validation.startswith("VALIDACIÓN EXITOSA"):
+            return sql
+        if attempt == 0 and validation.startswith("ERROR DE VALIDACIÓN"):
+            prompt += f"""
+
+La validación de PostgreSQL informó este error:
+{validation}
+
+Corrige el código y devuelve solamente el SQL completo.
+"""
+            continue
+        raise RuntimeError(f"No se pudo validar el SQL generado:\n{validation}")
+
+    raise RuntimeError("No se pudo generar SQL válido.")

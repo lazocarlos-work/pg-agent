@@ -1,4 +1,3 @@
-import asyncio
 from pathlib import Path
 import typer
 from dotenv import load_dotenv
@@ -6,7 +5,7 @@ from rich.console import Console
 from rich.markdown import Markdown
 from rich.panel import Panel
 
-from src.agent import ProgressEvent, create_pg_agent
+from src.agent import generate_sql
 
 app = typer.Typer(
     name="pg-agent",
@@ -16,43 +15,26 @@ app = typer.Typer(
 console = Console()
 
 
-async def _run_query(
-    prompt: str,
-    db_url: str | None,
-    schema: str | None,
-    model: str | None,
-) -> str:
-    workflow = create_pg_agent(
-        db_url=db_url,
-        schema_file=schema,
-        model_name=model,
-    )
-    handler = workflow.run(user_msg=prompt)
-
-    async for event in handler.stream_events():
-        if isinstance(event, ProgressEvent):
-            console.print(f"[dim]→ {event.message}[/dim]")
-
-    result = await handler
-    return str(result)
-
-
 @app.command()
 def ask(
     prompt: str = typer.Argument(..., help="Requerimiento en lenguaje natural."),
     db_url: str | None = typer.Option(None, "--db-url", "-d", help="URI de conexión PostgreSQL."),
     schema: Path | None = typer.Option(None, "--schema", "-s", help="Ruta a un archivo .sql de esquema."),
     model: str | None = typer.Option(None, "--model", "-m", help="Modelo de Ollama a utilizar."),
+    plain: bool = typer.Option(False, "--plain", help="Imprime solo el SQL generado, para integraciones."),
 ):
     """Genera y valida una consulta SQL, función PL/pgSQL o trigger a partir de un enunciado."""
     load_dotenv()
     schema_path = str(schema) if schema else None
-    console.print(Panel.fit("[bold cyan]PG-Agent (LlamaIndex + Ollama)[/bold cyan]"))
 
     try:
-        result = asyncio.run(_run_query(prompt, db_url, schema_path, model))
-        console.print("\n")
-        console.print(Markdown(result))
+        result = generate_sql(prompt, db_url=db_url, schema_file=schema_path, model_name=model)
+        if plain:
+            typer.echo(result)
+        else:
+            console.print(Panel.fit("[bold cyan]PG-Agent[/bold cyan]"))
+            console.print("\n")
+            console.print(Markdown(f"```sql\n{result}\n```"))
     except Exception as e:
         detalle = str(e) or repr(e)
         console.print(f"[bold red]Error al ejecutar el agente:[/bold red] {detalle}")
@@ -68,7 +50,6 @@ def chat(
     """Inicia una sesión interactiva en la terminal."""
     load_dotenv()
     schema_path = str(schema) if schema else None
-    workflow = create_pg_agent(db_url=db_url, schema_file=schema_path, model_name=model)
 
     console.print(
         Panel.fit(
@@ -77,22 +58,23 @@ def chat(
         )
     )
 
-    async def _chat_loop():
-        while True:
-            user_input = console.input("\n[bold yellow]Tú > [/bold yellow]").strip()
-            if not user_input:
-                continue
-            if user_input.lower() in {"salir", "exit", "quit"}:
-                break
-            handler = workflow.run(user_msg=user_input)
-            async for event in handler.stream_events():
-                if isinstance(event, ProgressEvent):
-                    console.print(f"[dim]→ {event.message}[/dim]")
-            result = await handler
+    while True:
+        user_input = console.input("\n[bold yellow]Tú > [/bold yellow]").strip()
+        if user_input.lower() in {"salir", "exit", "quit"}:
+            break
+        if not user_input:
+            continue
+        try:
+            result = generate_sql(
+                user_input,
+                db_url=db_url,
+                schema_file=schema_path,
+                model_name=model,
+            )
             console.print("\n")
-            console.print(Markdown(str(result)))
-
-    asyncio.run(_chat_loop())
+            console.print(Markdown(f"```sql\n{result}\n```"))
+        except Exception as e:
+            console.print(f"[bold red]Error al ejecutar el agente:[/bold red] {e}")
 
 
 if __name__ == "__main__":
