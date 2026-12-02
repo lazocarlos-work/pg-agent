@@ -1,0 +1,73 @@
+{
+  "name": "pg-agent-sql",
+  "displayName": "PG-Agent SQL",
+  "description": "Generate PostgreSQL SQL with PG-Agent and insert it into the active editor.",
+  "version": "0.1.0",
+  "publisher": "lazocarlos-work",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/lazocarlos-work/pg-agent.git",
+    "directory": "vscode-extension"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onCommand:pgAgent.generateSql"
+  ],
+  "main": "./out/extension.js",
+  "files": [
+    "out/**",
+    "README.md"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "pgAgent.generateSql",
+        "title": "PG-Agent: Generate SQL from Requirement"
+      }
+    ],
+    "configuration": {
+      "title": "PG-Agent SQL",
+      "properties": {
+        "pgAgent.projectPath": {
+          "type": "string",
+          "default": "",
+          "description": "Path to the PG-Agent repository. Defaults to the first open workspace folder."
+        },
+        "pgAgent.pythonPath": {
+          "type": "string",
+          "default": "",
+          "description": "Python executable to use. Defaults to the project's .venv, then python3/python."
+        },
+        "pgAgent.model": {
+          "type": "string",
+          "default": "",
+          "description": "Optional model name passed to PG-Agent. Empty uses the project's environment configuration."
+        },
+        "pgAgent.schemaFile": {
+          "type": "string",
+          "default": "",
+          "description": "Optional path to a PostgreSQL schema .sql file, relative to the PG-Agent repository or absolute."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p .",
+    "vscode:prepublish": "npm run compile",
+    "package": "vsce package"
+  },
+  "devDependencies": {
+    "@types/node": "^18.19.130",
+    "@types/vscode": "1.85.0",
+    "@vscode/vsce": "2.15.0",
+    "typescript": "^5.9.3"
+  },
+  "overrides": {
+    "cheerio": "1.0.0-rc.12"
+  }
+}
